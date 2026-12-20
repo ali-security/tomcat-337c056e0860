@@ -41,7 +41,8 @@ import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.tomcat.util.buf.ByteChunk;
 
 /**
- * Tests the enforcement of {@link Connector#getMaxPartCount()} for multipart/form-data requests
+ * Tests the enforcement of {@link Connector#getMaxPartCount()} and
+ * {@link Connector#getMaxPartHeaderSize()} for multipart/form-data requests
  * (CVE-2025-48988).
  *
  * The part count limit is deliberately exercised with maxParameterCount set to
@@ -82,9 +83,50 @@ public class TestRequestPartCountLimit extends TomcatBaseTest {
     }
 
 
+    /*
+     * A part whose headers exceed maxPartHeaderSize must be rejected. The
+     * FileUpload layer raises a SizeLimitExceededException which the container
+     * reports from getParts() as an IllegalStateException.
+     */
+    @Test
+    public void testPartHeaderExceedsMaxPartHeaderSize() throws Exception {
+        String response = doTestUpload(MAX_PART_COUNT, 1, 256, 300);
+        Assert.assertEquals("RESULT:IllegalStateException:SizeLimitExceededException:published=0", response);
+    }
+
+
+    /*
+     * Part headers within maxPartHeaderSize must still be accepted.
+     */
+    @Test
+    public void testPartHeaderWithinMaxPartHeaderSize() throws Exception {
+        String response = doTestUpload(MAX_PART_COUNT, 1, 256, 10);
+        Assert.assertEquals("RESULT:parts=1:published=1", response);
+    }
+
+
+    /*
+     * The default maxPartHeaderSize is 512 bytes (CVE-2025-48976): part headers
+     * below it are accepted and part headers above it are rejected.
+     */
+    @Test
+    public void testDefaultMaxPartHeaderSize() throws Exception {
+        Assert.assertEquals(512, new Connector().getMaxPartHeaderSize());
+        String response = doTestUpload(MAX_PART_COUNT, 1, null, 100);
+        Assert.assertEquals("RESULT:parts=1:published=1", response);
+    }
+
+
     @Test
     public void testDefaultMaxPartCount() throws Exception {
         Assert.assertEquals(50, new Connector().getMaxPartCount());
+    }
+
+
+    @Test
+    public void testDefaultMaxPartHeaderSizeExceeded() throws Exception {
+        String response = doTestUpload(MAX_PART_COUNT, 1, null, 1000);
+        Assert.assertEquals("RESULT:IllegalStateException:SizeLimitExceededException:published=0", response);
     }
 
 
@@ -119,6 +161,9 @@ public class TestRequestPartCountLimit extends TomcatBaseTest {
         // Disable the parameter based limit so only maxPartCount can reject
         tomcat.getConnector().setMaxParameterCount(-1);
         tomcat.getConnector().setMaxPartCount(maxPartCount);
+        if (maxPartHeaderSize != null) {
+            tomcat.getConnector().setMaxPartHeaderSize(maxPartHeaderSize.intValue());
+        }
 
         tomcat.start();
 
